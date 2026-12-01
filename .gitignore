@@ -1,0 +1,13 @@
+env/
+.venv/
+.venv-1/
+frontend_mobile/
+frontend_absensi/
+__pycache__/
+*.pyc
+db.sqlite3
+*.docx
+*.pdf
+*.png
+*.jpg
+semua_kode.txt
