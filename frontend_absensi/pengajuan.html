@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Pengajuan Izin - PT Faraka Triwira</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.10.5/font/bootstrap-icons.css">
+    <style>
+        body { background-color: #f8f9fa; padding-bottom: 80px; }
+        .header-card { background: linear-gradient(135deg, #0d6efd, #0099ff); color: white; border-radius: 0 0 25px 25px; padding: 20px; text-align: center; }
+        .bottom-nav { position: fixed; bottom: 0; left: 0; right: 0; background: white; box-shadow: 0 -2px 10px rgba(0,0,0,0.05); z-index: 1000; }
+        .nav-item-custom { text-align: center; color: #6c757d; text-decoration: none; font-size: 12px; }
+        .nav-item-custom.active { color: #0d6efd; }
+        .status-badge { font-size: 0.8rem; padding: 5px 10px; border-radius: 20px; }
+    </style>
+</head>
+<body>
+
+    <div class="header-card mb-4 shadow-sm">
+        <h5 class="fw-bold mb-0">Pengajuan Izin / Cuti</h5>
+        <small class="text-white-50">Formulir & Riwayat Pengajuan</small>
+    </div>
+
+    <div class="container">
+        <!-- Form Pengajuan -->
+        <div class="card border-0 shadow-sm rounded-4 p-4 mb-4">
+            <h6 class="fw-bold mb-3"><i class="bi bi-pencil-square text-primary"></i> Buat Pengajuan Baru</h6>
+            <form id="form-pengajuan">
+                <div class="mb-3">
+                    <label class="form-label small fw-bold">Jenis Pengajuan</label>
+                    <select class="form-select" id="jenis_pengajuan" required>
+                        <option value="">-- Pilih Jenis --</option>
+                        <option value="Sakit">Sakit</option>
+                        <option value="Izin">Izin (Keperluan Pribadi)</option>
+                        <option value="Cuti">Cuti Tahunan</option>
+                    </select>
+                </div>
+                <div class="mb-3">
+                    <label class="form-label small fw-bold">Tanggal Mulai</label>
+                    <input type="date" class="form-control" id="tanggal_mulai" required>
+                </div>
+                <div class="mb-3">
+                    <label class="form-label small fw-bold">Alasan / Keterangan</label>
+                    <textarea class="form-control" id="alasan" rows="3" placeholder="Tuliskan alasan secara jelas..." required></textarea>
+                </div>
+                <div class="mb-4">
+                    <label class="form-label small fw-bold">Lampiran (Surat Dokter/Bukti)</label>
+                    <input type="file" class="form-control" id="lampiran" accept="image/*,.pdf">
+                    <small class="text-muted" style="font-size: 11px;">*Wajib untuk jenis pengajuan Sakit.</small>
+                </div>
+                <button type="button" id="btn-kirim" onclick="kirimPengajuan()" class="btn btn-primary w-100 fw-bold rounded-3 py-2">
+                    <i class="bi bi-send-fill"></i> Kirim Pengajuan
+                </button>
+            </form>
+        </div>
+
+        <!-- Riwayat Pengajuan -->
+        <h6 class="fw-bold mb-3"><i class="bi bi-clock-history text-secondary"></i> Riwayat Pengajuan Saya</h6>
+        
+        <!-- Wadah ini akan diisi secara otomatis oleh JavaScript dari Database -->
+        <div id="tempat-riwayat"></div>
+        <br><br>
+    </div>
+
+    <!-- Navigasi Bawah -->
+    <div class="bottom-nav py-2 px-3">
+        <div class="row text-center">
+            <div class="col-4"><a href="index.html" class="nav-item-custom"><i class="bi bi-house-door-fill fs-5 d-block"></i><span>Home</span></a></div>
+            <div class="col-4"><a href="pengajuan.html" class="nav-item-custom active"><i class="bi bi-envelope-paper fs-5 d-block"></i><span>Pengajuan</span></a></div>
+            <div class="col-4"><a href="profil.html" class="nav-item-custom"><i class="bi bi-person fs-5 d-block"></i><span>Profil</span></a></div>
+        </div>
+    </div>
+
+    <script>
+        // 1. Validasi Login
+        const idLogin = localStorage.getItem('karyawanId');
+        if (!idLogin) window.location.href = 'login.html';
+
+        // 2. Tarik Data Riwayat Real-Time dari Database
+        async function muatRiwayatAsli() {
+            const tempatRiwayat = document.getElementById('tempat-riwayat');
+            tempatRiwayat.innerHTML = '<div class="text-center text-muted small py-3"><span class="spinner-border spinner-border-sm"></span> Memuat riwayat...</div>';
+
+            try {
+                const response = await fetch('http://192.168.100.113:8000/api/pengajuan/');
+                const data = await response.json();
+
+                // Filter agar hanya menampilkan pengajuan milik karyawan yang sedang login
+                const riwayatSaya = data.filter(item => item.karyawan == idLogin);
+
+                if (riwayatSaya.length === 0) {
+                    tempatRiwayat.innerHTML = '<div class="alert alert-light border text-center small mt-2">Belum ada riwayat pengajuan.</div>';
+                    return;
+                }
+
+                tempatRiwayat.innerHTML = ''; 
+                
+                riwayatSaya.forEach(item => {
+                    let warnaBatas = 'border-warning';
+                    let warnaBadge = 'bg-warning bg-opacity-25 text-warning';
+                    let statusTeks = item.status || 'Menunggu Persetujuan';
+                    
+                    if (statusTeks.includes('Disetujui')) {
+                        warnaBatas = 'border-success';
+                        warnaBadge = 'bg-success bg-opacity-25 text-success';
+                    } else if (statusTeks.includes('Ditolak')) {
+                        warnaBatas = 'border-danger';
+                        warnaBadge = 'bg-danger bg-opacity-25 text-danger';
+                    }
+
+                    // Menyesuaikan dengan HTML Kaka (hanya ada tanggal mulai dan alasan)
+                    const isiAlasan = item.alasan || item.keterangan || '-';
+
+                    tempatRiwayat.innerHTML += `
+                        <div class="card border-0 shadow-sm rounded-4 p-3 mb-3 border-start border-4 ${warnaBatas}">
+                            <div class="d-flex justify-content-between align-items-start mb-2">
+                                <div>
+                                    <h6 class="fw-bold mb-0">${item.jenis_pengajuan}</h6>
+                                    <small class="text-muted">${item.tanggal_mulai}</small>
+                                </div>
+                                <span class="${warnaBadge} fw-bold status-badge">${statusTeks}</span>
+                            </div>
+                            <p class="small text-secondary mb-0">${isiAlasan}</p>
+                        </div>
+                    `;
+                });
+            } catch (error) {
+                tempatRiwayat.innerHTML = '<div class="alert alert-danger small mt-2">Gagal terhubung ke server.</div>';
+            }
+        }
+
+        // Jalankan fungsi saat halaman dimuat
+        muatRiwayatAsli();
+
+        // 3. Kirim Pengajuan Baru ke Database
+        function kirimPengajuan() {
+            const jenis = document.getElementById('jenis_pengajuan').value;
+            const tanggal = document.getElementById('tanggal_mulai').value;
+            const alasan = document.getElementById('alasan').value;
+            const fileLampiran = document.getElementById('lampiran').files[0];
+            const btn = document.getElementById('btn-kirim');
+
+            if(!jenis || !tanggal || !alasan) { 
+                alert("Harap lengkapi Jenis, Tanggal, dan Alasan!"); 
+                return; 
+            }
+
+            btn.innerHTML = '<span class="spinner-border spinner-border-sm"></span> Mengirim...';
+            btn.disabled = true;
+
+            const formData = new FormData();
+            formData.append('karyawan', idLogin);
+            formData.append('jenis_pengajuan', jenis);
+            formData.append('tanggal_mulai', tanggal);
+            formData.append('alasan', alasan); // Sesuaikan jika di models.py namanya 'keterangan'
+            formData.append('status', 'Menunggu Persetujuan');
+            if (fileLampiran) formData.append('lampiran', fileLampiran); // Sesuaikan dengan nama kolom file di models.py
+
+            fetch('http://192.168.100.113:8000/api/pengajuan/', {
+                method: 'POST',
+                body: formData
+            })
+            .then(async res => {
+                btn.innerHTML = '<i class="bi bi-send-fill"></i> Kirim Pengajuan';
+                btn.disabled = false;
+
+                if (res.ok) {
+                    alert("Pengajuan berhasil dikirim!\nStatus saat ini: Menunggu Persetujuan Admin.");
+                    window.location.reload(); 
+                } else {
+                    const err = await res.json();
+                    console.log(err);
+                    alert("Gagal mengirim data. Cek nama kolom (alasan/keterangan) di models.py");
+                }
+            })
+            .catch(err => {
+                btn.innerHTML = '<i class="bi bi-send-fill"></i> Kirim Pengajuan';
+                btn.disabled = false;
+                alert("Kesalahan jaringan.");
+            });
+        }
+    </script>
+</body>
+</html>
