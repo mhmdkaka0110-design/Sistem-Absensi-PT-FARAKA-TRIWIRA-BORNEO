@@ -149,10 +149,33 @@ def ubah_password_api(request):
     )
 
 
+def _cek_pengajuan_disetujui_hari_ini(karyawan, tanggal_hari_ini):
+    return Pengajuan.objects.filter(
+        karyawan=karyawan,
+        status__iexact='Disetujui',
+        tanggal_mulai__lte=tanggal_hari_ini,
+        tanggal_selesai__gte=tanggal_hari_ini,
+    ).first()
+
+
 def _eksekusi_absen_masuk(karyawan, lokasi_masuk, foto_masuk):
     sekarang = timezone.localtime(timezone.now())
     tanggal_hari_ini = sekarang.date()
     jam_sekarang = sekarang.time()
+
+    pengajuan_aktif = _cek_pengajuan_disetujui_hari_ini(karyawan, tanggal_hari_ini)
+    if pengajuan_aktif:
+        return Response(
+            {
+                'status': 'gagal',
+                'pesan': (
+                    f'Anda sedang dalam masa {pengajuan_aktif.jenis_pengajuan} yang telah disetujui '
+                    f'({pengajuan_aktif.tanggal_mulai} s/d {pengajuan_aktif.tanggal_selesai}), '
+                    f'sehingga tidak dapat melakukan Check-In.'
+                ),
+            },
+            status=status.HTTP_400_BAD_REQUEST,
+        )
 
     existing = Absensi.objects.filter(karyawan=karyawan, tanggal=tanggal_hari_ini).first()
     if existing:
@@ -199,6 +222,20 @@ def _eksekusi_absen_pulang(karyawan, lokasi_pulang, foto_pulang):
     sekarang = timezone.localtime(timezone.now())
     tanggal_hari_ini = sekarang.date()
     jam_sekarang = sekarang.time()
+
+    pengajuan_aktif = _cek_pengajuan_disetujui_hari_ini(karyawan, tanggal_hari_ini)
+    if pengajuan_aktif:
+        return Response(
+            {
+                'status': 'gagal',
+                'pesan': (
+                    f'Anda sedang dalam masa {pengajuan_aktif.jenis_pengajuan} yang telah disetujui '
+                    f'({pengajuan_aktif.tanggal_mulai} s/d {pengajuan_aktif.tanggal_selesai}), '
+                    f'sehingga tidak dapat melakukan Check-Out.'
+                ),
+            },
+            status=status.HTTP_400_BAD_REQUEST,
+        )
 
     absen = Absensi.objects.filter(karyawan=karyawan, tanggal=tanggal_hari_ini).first()
     if not absen:

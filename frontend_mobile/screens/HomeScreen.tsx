@@ -1,5 +1,14 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { SafeAreaView, View, Text, TouchableOpacity, ScrollView, RefreshControl } from 'react-native';
+import {
+    SafeAreaView,
+    View,
+    Text,
+    TouchableOpacity,
+    ScrollView,
+    RefreshControl,
+    AppState,
+    Platform,
+} from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useFocusEffect } from '@react-navigation/native';
 import { Ionicons } from '@expo/vector-icons';
@@ -22,9 +31,10 @@ export default function HomeScreen({ navigation }: any) {
     const [tanggal, setTanggal] = useState('');
     const [hasCheckedIn, setHasCheckedIn] = useState(false);
     const [hasCheckedOut, setHasCheckedOut] = useState(false);
+    const [pengajuanAktif, setPengajuanAktif] = useState<any>(null);
     const [refreshing, setRefreshing] = useState(false);
 
-    // Fungsi memuat profil & menyinkronkan status absensi hari ini langsung dari Database Server
+    // Fungsi memuat profil & menyinkronkan status absensi + pengajuan disetujui secara real-time (tanpa cache)
     const loadData = useCallback(async () => {
         try {
             const karyawanId = await AsyncStorage.getItem('karyawanId');
@@ -39,20 +49,60 @@ export default function HomeScreen({ navigation }: any) {
             if (nm) setNama(nm);
             if (jb) setJabatan(jb);
 
-            // Ambil data absensi terbaru dari server agar akurat lintas HP/Laptop & setelah Logout-Login
-            const response = await fetch(`${API_BASE_URL}/api/absensi/`, {
-                headers: {
-                    'Content-Type': 'application/json',
-                    'ngrok-skip-browser-warning': 'true',
-                },
-            });
+            const headers = {
+                'Content-Type': 'application/json',
+                'Cache-Control': 'no-cache, no-store, must-revalidate',
+                Pragma: 'no-cache',
+                'ngrok-skip-browser-warning': 'true',
+            };
 
-            if (response.ok) {
-                const allAbsensi = await response.json();
+            const [resAbsensi, resPengajuan] = await Promise.all([
+                fetch(`${API_BASE_URL}/api/absensi/`, { headers, cache: 'no-store' }),
+                fetch(`${API_BASE_URL}/api/pengajuan/`, { headers, cache: 'no-store' }),
+            ]);
+
+            const todayIso = getLocalIsoDate(new Date());
+
+            // 1. Cek apakah ada pengajuan Cuti / Izin / Sakit yang Disetujui pada tanggal hari ini
+            if (resPengajuan.ok) {
+                const allPengajuan = await resPengajuan.json();
+                const listPengajuan = Array.isArray(allPengajuan) ? allPengajuan : [];
+
+                const aktifHariIni = listPengajuan.find(
+                    (item: any) =>
+                        String(item.karyawan) === String(karyawanId) &&
+                        String(item.status || '').trim().toLowerCase() === 'disetujui' &&
+                        String(item.tanggal_mulai) <= todayIso &&
+                        String(item.tanggal_selesai) >= todayIso
+                );
+
+                if (aktifHariIni) {
+                    setPengajuanAktif(aktifHariIni);
+                    await AsyncStorage.setItem('pengajuanAktifHariIni', JSON.stringify(aktifHariIni));
+                } else {
+                    setPengajuanAktif(null);
+                    await AsyncStorage.removeItem('pengajuanAktifHariIni');
+                }
+            } else {
+                const cachedPengajuan = await AsyncStorage.getItem('pengajuanAktifHariIni');
+                if (cachedPengajuan) {
+                    const parsed = JSON.parse(cachedPengajuan);
+                    if (
+                        String(parsed.tanggal_mulai) <= todayIso &&
+                        String(parsed.tanggal_selesai) >= todayIso
+                    ) {
+                        setPengajuanAktif(parsed);
+                    } else {
+                        setPengajuanAktif(null);
+                    }
+                }
+            }
+
+            // 2. Sinkronkan status Check-In & Check-Out hari ini
+            if (resAbsensi.ok) {
+                const allAbsensi = await resAbsensi.json();
                 const list = Array.isArray(allAbsensi) ? allAbsensi : [];
-                const todayIso = getLocalIsoDate(new Date());
 
-                // Cari catatan absen khusus milik user yang sedang login pada tanggal hari ini
                 const absenHariIni = list.find(
                     (item: any) =>
                         String(item.karyawan) === String(karyawanId) &&
@@ -69,14 +119,12 @@ export default function HomeScreen({ navigation }: any) {
                     await AsyncStorage.setItem('hasCheckedIn', sudahIn ? 'true' : 'false');
                     await AsyncStorage.setItem('hasCheckedOut', sudahOut ? 'true' : 'false');
                 } else {
-                    // Jika belum ada record hari ini di database, paksa reset tombol ke belum check-in
                     setHasCheckedIn(false);
                     setHasCheckedOut(false);
                     await AsyncStorage.setItem('hasCheckedIn', 'false');
                     await AsyncStorage.setItem('hasCheckedOut', 'false');
                 }
             } else {
-                // Fallback ke penyimpanan lokal hanya jika server gagal merespons
                 const checkInStatus = await AsyncStorage.getItem('hasCheckedIn');
                 const checkOutStatus = await AsyncStorage.getItem('hasCheckedOut');
                 setHasCheckedIn(checkInStatus === 'true');
@@ -91,12 +139,43 @@ export default function HomeScreen({ navigation }: any) {
         }
     }, [navigation]);
 
-    // Sinkronkan setiap kali layar Home dibuka, kembali dari Kamera, atau habis Login ulang
+    // Sinkronkan saat layar Home dibuka atau kembali dari menu lain
     useFocusEffect(
         useCallback(() => {
             loadData();
         }, [loadData])
     );
+
+    // Auto-Sync Latar Belakang tiap 5 detik + saat pindah tab browser / buka aplikasi dari background
+    useEffect(() => {
+        const autoSyncInterval = setInterval(() => {
+            loadData();
+        }, 5000);
+
+        const appStateSub = AppState.addEventListener('change', (nextState) => {
+            if (nextState === 'active') {
+                loadData();
+            }
+        });
+
+        const handleVisibilityChange = () => {
+            if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+                loadData();
+            }
+        };
+
+        if (Platform.OS === 'web' && typeof document !== 'undefined') {
+            document.addEventListener('visibilitychange', handleVisibilityChange);
+        }
+
+        return () => {
+            clearInterval(autoSyncInterval);
+            appStateSub.remove();
+            if (Platform.OS === 'web' && typeof document !== 'undefined') {
+                document.removeEventListener('visibilitychange', handleVisibilityChange);
+            }
+        };
+    }, [loadData]);
 
     // Efek Jam Real-time
     useEffect(() => {
@@ -132,13 +211,18 @@ export default function HomeScreen({ navigation }: any) {
 
     // Navigasi ke Kamera
     const handleAbsen = (tipe: string) => {
+        if (pengajuanAktif) return;
         navigation.navigate('Camera', { tipe });
     };
 
-    // Navigasi ke Halaman Profil (Logout sudah dipindah ke sana)
+    // Navigasi ke Halaman Profil
     const handleKeProfil = () => {
         navigation.navigate('Profil');
     };
+
+    const isSedangCutiIzinSakit = Boolean(pengajuanAktif);
+    const isCheckInDisabled = hasCheckedIn || isSedangCutiIzinSakit;
+    const isCheckOutDisabled = !hasCheckedIn || hasCheckedOut || isSedangCutiIzinSakit;
 
     return (
         <SafeAreaView style={styles.safeArea}>
@@ -173,7 +257,9 @@ export default function HomeScreen({ navigation }: any) {
                         style={[
                             styles.statusBadge,
                             {
-                                backgroundColor: hasCheckedOut
+                                backgroundColor: isSedangCutiIzinSakit
+                                    ? '#fef3c7'
+                                    : hasCheckedOut
                                     ? '#e0f2fe'
                                     : hasCheckedIn
                                     ? '#d1fae5'
@@ -183,7 +269,9 @@ export default function HomeScreen({ navigation }: any) {
                     >
                         <Ionicons
                             name={
-                                hasCheckedOut
+                                isSedangCutiIzinSakit
+                                    ? 'information-circle'
+                                    : hasCheckedOut
                                     ? 'checkmark-done-circle'
                                     : hasCheckedIn
                                     ? 'checkmark-circle'
@@ -191,7 +279,9 @@ export default function HomeScreen({ navigation }: any) {
                             }
                             size={16}
                             color={
-                                hasCheckedOut
+                                isSedangCutiIzinSakit
+                                    ? '#d97706'
+                                    : hasCheckedOut
                                     ? '#0284c7'
                                     : hasCheckedIn
                                     ? '#059669'
@@ -202,7 +292,9 @@ export default function HomeScreen({ navigation }: any) {
                             style={[
                                 styles.statusBadgeText,
                                 {
-                                    color: hasCheckedOut
+                                    color: isSedangCutiIzinSakit
+                                        ? '#d97706'
+                                        : hasCheckedOut
                                         ? '#0284c7'
                                         : hasCheckedIn
                                         ? '#059669'
@@ -210,7 +302,9 @@ export default function HomeScreen({ navigation }: any) {
                                 },
                             ]}
                         >
-                            {hasCheckedOut
+                            {isSedangCutiIzinSakit
+                                ? `Anda Sedang ${pengajuanAktif.jenis_pengajuan} (Disetujui)`
+                                : hasCheckedOut
                                 ? 'Absensi Hari Ini Selesai'
                                 : hasCheckedIn
                                 ? 'Sudah Check-In Hari Ini'
@@ -218,41 +312,82 @@ export default function HomeScreen({ navigation }: any) {
                         </Text>
                     </View>
 
+                    {/* Keterangan Otomatis jika Pengajuan Cuti / Izin / Sakit Disetujui */}
+                    {isSedangCutiIzinSakit && (
+                        <View
+                            style={{
+                                backgroundColor: '#fffbeb',
+                                borderWidth: 1,
+                                borderColor: '#fde68a',
+                                borderRadius: 10,
+                                paddingVertical: 10,
+                                paddingHorizontal: 12,
+                                marginBottom: 14,
+                                width: '100%',
+                            }}
+                        >
+                            <Text
+                                style={{
+                                    color: '#92400e',
+                                    fontSize: 12.5,
+                                    textAlign: 'center',
+                                    lineHeight: 18,
+                                }}
+                            >
+                                Anda sedang dalam masa{' '}
+                                <Text style={{ fontWeight: '700' }}>
+                                    {pengajuanAktif.jenis_pengajuan}
+                                </Text>{' '}
+                                ({pengajuanAktif.tanggal_mulai} s/d {pengajuanAktif.tanggal_selesai})
+                                yang telah disetujui. Tombol Check-In dan Check-Out tidak dapat
+                                digunakan.
+                            </Text>
+                        </View>
+                    )}
+
                     <View style={styles.absenRow}>
-                        {/* Tombol Check-In (Otomatis abu-abu terkunci jika sudah Check-In) */}
+                        {/* Tombol Check-In */}
                         <TouchableOpacity
-                            style={[styles.btnAbsen, hasCheckedIn ? styles.btnDisabled : styles.btnMasuk]}
+                            style={[
+                                styles.btnAbsen,
+                                isCheckInDisabled ? styles.btnDisabled : styles.btnMasuk,
+                            ]}
                             onPress={() => handleAbsen('masuk')}
-                            disabled={hasCheckedIn}
+                            disabled={isCheckInDisabled}
                         >
                             <Ionicons
                                 name="enter-outline"
                                 size={20}
-                                color={hasCheckedIn ? '#9ca3af' : '#fff'}
-                            />
-                            <Text style={[styles.btnAbsenText, hasCheckedIn && { color: '#9ca3af' }]}>
-                                Check-In
-                            </Text>
-                        </TouchableOpacity>
-
-                        {/* Tombol Check-Out (Aktif hanya setelah Check-In dan sebelum Check-Out) */}
-                        <TouchableOpacity
-                            style={[
-                                styles.btnAbsen,
-                                !hasCheckedIn || hasCheckedOut ? styles.btnDisabled : styles.btnPulang,
-                            ]}
-                            onPress={() => handleAbsen('pulang')}
-                            disabled={!hasCheckedIn || hasCheckedOut}
-                        >
-                            <Ionicons
-                                name="exit-outline"
-                                size={20}
-                                color={!hasCheckedIn || hasCheckedOut ? '#9ca3af' : '#fff'}
+                                color={isCheckInDisabled ? '#9ca3af' : '#fff'}
                             />
                             <Text
                                 style={[
                                     styles.btnAbsenText,
-                                    (!hasCheckedIn || hasCheckedOut) && { color: '#9ca3af' },
+                                    isCheckInDisabled && { color: '#9ca3af' },
+                                ]}
+                            >
+                                Check-In
+                            </Text>
+                        </TouchableOpacity>
+
+                        {/* Tombol Check-Out */}
+                        <TouchableOpacity
+                            style={[
+                                styles.btnAbsen,
+                                isCheckOutDisabled ? styles.btnDisabled : styles.btnPulang,
+                            ]}
+                            onPress={() => handleAbsen('pulang')}
+                            disabled={isCheckOutDisabled}
+                        >
+                            <Ionicons
+                                name="exit-outline"
+                                size={20}
+                                color={isCheckOutDisabled ? '#9ca3af' : '#fff'}
+                            />
+                            <Text
+                                style={[
+                                    styles.btnAbsenText,
+                                    isCheckOutDisabled && { color: '#9ca3af' },
                                 ]}
                             >
                                 Check-Out

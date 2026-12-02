@@ -8,6 +8,7 @@ import {
   RefreshControl,
   Platform,
   useWindowDimensions,
+  AppState,
 } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { Ionicons } from "@expo/vector-icons";
@@ -61,14 +62,16 @@ export default function AdminHomeScreen({ navigation }: any) {
 
       const headers = {
         "Content-Type": "application/json",
+        "Cache-Control": "no-cache, no-store, must-revalidate",
+        Pragma: "no-cache",
         "ngrok-skip-browser-warning": "true",
       };
 
       const [resKaryawan, resAbsensi, resPengajuan, resInformasi] = await Promise.all([
-        fetch(`${API_BASE_URL}/api/karyawan/`, { headers }),
-        fetch(`${API_BASE_URL}/api/absensi/`, { headers }),
-        fetch(`${API_BASE_URL}/api/pengajuan/`, { headers }),
-        fetch(`${API_BASE_URL}/api/informasi/`, { headers }),
+        fetch(`${API_BASE_URL}/api/karyawan/`, { headers, cache: "no-store" }),
+        fetch(`${API_BASE_URL}/api/absensi/`, { headers, cache: "no-store" }),
+        fetch(`${API_BASE_URL}/api/pengajuan/`, { headers, cache: "no-store" }),
+        fetch(`${API_BASE_URL}/api/informasi/`, { headers, cache: "no-store" }),
       ]);
 
       if (resKaryawan.ok) {
@@ -104,14 +107,43 @@ export default function AdminHomeScreen({ navigation }: any) {
       const currentIso = getLocalIsoDate(now);
       if (currentIso !== lastDateRef.current) {
         lastDateRef.current = currentIso;
-        fetchAllAdminData(); // Otomatis tarik ulang data begitu berganti tanggal
+        fetchAllAdminData();
       }
     }, 1000);
     return () => clearInterval(timer);
   }, [fetchAllAdminData]);
 
+  // Load awal + Auto-Sync Latar Belakang tiap 5 detik + saat pindah tab browser / buka aplikasi
   useEffect(() => {
     fetchAllAdminData();
+
+    const autoSyncInterval = setInterval(() => {
+      fetchAllAdminData();
+    }, 5000);
+
+    const appStateSub = AppState.addEventListener("change", (nextState) => {
+      if (nextState === "active") {
+        fetchAllAdminData();
+      }
+    });
+
+    const handleVisibilityChange = () => {
+      if (typeof document !== "undefined" && document.visibilityState === "visible") {
+        fetchAllAdminData();
+      }
+    };
+
+    if (Platform.OS === "web" && typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", handleVisibilityChange);
+    }
+
+    return () => {
+      clearInterval(autoSyncInterval);
+      appStateSub.remove();
+      if (Platform.OS === "web" && typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", handleVisibilityChange);
+      }
+    };
   }, [fetchAllAdminData]);
 
   const onRefresh = () => {
