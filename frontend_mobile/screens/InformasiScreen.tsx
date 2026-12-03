@@ -1,63 +1,82 @@
-import React, { useState, useEffect } from 'react';
-import { View, Text, FlatList, ActivityIndicator } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import React, { useState, useEffect, useCallback } from 'react';
+import { View, Text, FlatList, ActivityIndicator, RefreshControl } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { useFocusEffect } from '@react-navigation/native';
 import { informasiStyles as styles } from '../styles/InformasiStyles';
 import BottomNavKaryawan from '../components/BottomNavKaryawan';
+
+const API_BASE_URL = 'https://kakajong.pythonanywhere.com';
 
 export default function InformasiScreen({ navigation }: any) {
     const [infoList, setInfoList] = useState<any[]>([]);
     const [loading, setLoading] = useState(true);
+    const [refreshing, setRefreshing] = useState(false);
 
-    useEffect(() => {
-        ambilInformasi();
-    }, []);
-
-    const ambilInformasi = async () => {
-        setLoading(true);
+    const ambilInformasi = useCallback(async () => {
         try {
-            // Sesuaikan IP laptop Kaka yang aktif
-            const response = await fetch('https://kakajong.pythonanywhere.com/api/informasi/', {
-    headers: { 'ngrok-skip-browser-warning': 'true' }
-});
+            const karyawanId = await AsyncStorage.getItem('karyawanId');
+            const timestamp = Date.now();
+            const response = await fetch(`${API_BASE_URL}/api/informasi/?_t=${timestamp}`, {
+                headers: { 'ngrok-skip-browser-warning': 'true' },
+            });
             const data = await response.json();
-            if (data.status === 'sukses') {
+            if (data.status === 'sukses' && Array.isArray(data.data)) {
                 setInfoList(data.data);
+
+                // Tandai seluruh pengumuman sebagai sudah dibaca begitu halaman Informasi dibuka
+                if (karyawanId) {
+                    const allIds = data.data.map((item: any) => String(item.id));
+                    await AsyncStorage.setItem(
+                        `seenInformasiIds_${karyawanId}`,
+                        JSON.stringify(allIds)
+                    );
+                }
             }
         } catch (error) {
-            // Data simulasi sementara sebelum API Informasi Django disambungkan
-            setInfoList([
-                {
-                    id: 1,
-                    judul: 'Pengumuman Libur Nasional',
-                    tanggal: '13 Nov 2026',
-                    isi: 'Diberitahukan kepada seluruh karyawan bahwa hari libur nasional tetap mengikuti kalender resmi perusahaan.',
-                },
-                {
-                    id: 2,
-                    judul: 'Batas Waktu Check-In',
-                    tanggal: '01 Nov 2026',
-                    isi: 'Absensi masuk maksimal pukul 08:00 WITA. Keterlambatan akan tercatat otomatis oleh sistem.',
-                },
-            ]);
+            console.error('Gagal mengambil informasi:', error);
         } finally {
             setLoading(false);
+            setRefreshing(false);
         }
+    }, []);
+
+    useFocusEffect(
+        useCallback(() => {
+            ambilInformasi();
+        }, [ambilInformasi])
+    );
+
+    useEffect(() => {
+        const interval = setInterval(() => {
+            ambilInformasi();
+        }, 3000);
+        return () => clearInterval(interval);
+    }, [ambilInformasi]);
+
+    const onRefresh = () => {
+        setRefreshing(true);
+        ambilInformasi();
     };
 
-    const renderItem = ({ item }: any) => (
-        <View style={[styles.card, { borderLeftWidth: 4, borderLeftColor: '#0284c7' }]}>
-            <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 6 }}>
-                <Text style={[styles.cardTitle, { color: '#0284c7' }]}>{item.judul}</Text>
-                <Text style={styles.cardDate}>{item.tanggal}</Text>
+    const renderItem = ({ item }: any) => {
+        const tanggalTampil =
+            item.tanggal || (item.dibuat_pada ? String(item.dibuat_pada).slice(0, 10) : '');
+
+        return (
+            <View style={[styles.card, { borderLeftWidth: 4, borderLeftColor: '#0284c7' }]}>
+                <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 6 }}>
+                    <Text style={[styles.cardTitle, { color: '#0284c7', flex: 1 }]}>{item.judul}</Text>
+                    <Text style={styles.cardDate}>{tanggalTampil}</Text>
+                </View>
+                <Text style={styles.cardBody}>{item.isi}</Text>
             </View>
-            <Text style={styles.cardBody}>{item.isi}</Text>
-        </View>
-    );
+        );
+    };
 
     return (
         <View style={{ flex: 1, backgroundColor: '#f4f6f9' }}>
             <View style={[styles.header, { backgroundColor: '#0284c7', paddingTop: 50 }]}>
-                <Text style={styles.headerTitle}>📢 Informasi & Pengumuman</Text>
+                <Text style={styles.headerTitle}>Informasi & Pengumuman</Text>
                 <Text style={styles.headerSubtitle}>Pemberitahuan resmi dari Admin / HRD</Text>
             </View>
 
@@ -70,6 +89,9 @@ export default function InformasiScreen({ navigation }: any) {
                     renderItem={renderItem}
                     contentContainerStyle={{ padding: 20, paddingBottom: 100 }}
                     showsVerticalScrollIndicator={false}
+                    refreshControl={
+                        <RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={['#0284c7']} />
+                    }
                     ListEmptyComponent={
                         <Text style={{ textAlign: 'center', color: '#94a3b8', marginTop: 40 }}>
                             Belum ada pengumuman terbaru.

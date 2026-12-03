@@ -24,6 +24,13 @@ const getLocalIsoDate = (date: Date) => {
     return `${y}-${m}-${d}`;
 };
 
+const extractId = (val: any) => {
+    if (val && typeof val === 'object') {
+        return String(val.id ?? '');
+    }
+    return String(val ?? '');
+};
+
 export default function HomeScreen({ navigation }: any) {
     const [nama, setNama] = useState('Memuat...');
     const [jabatan, setJabatan] = useState('-');
@@ -34,10 +41,11 @@ export default function HomeScreen({ navigation }: any) {
     const [pengajuanAktif, setPengajuanAktif] = useState<any>(null);
     const [refreshing, setRefreshing] = useState(false);
 
-    // Fungsi memuat profil & menyinkronkan status absensi + pengajuan disetujui secara real-time (tanpa cache)
+    // Sinkronisasi real-time status absensi & pengajuan disetujui hari ini dari Server
     const loadData = useCallback(async () => {
         try {
             const karyawanId = await AsyncStorage.getItem('karyawanId');
+            const nikStored = await AsyncStorage.getItem('nikKaryawan');
             const nm = await AsyncStorage.getItem('namaKaryawan');
             const jb = await AsyncStorage.getItem('jabatanKaryawan');
 
@@ -49,32 +57,46 @@ export default function HomeScreen({ navigation }: any) {
             if (nm) setNama(nm);
             if (jb) setJabatan(jb);
 
+            // Gunakan query timestamp ?_t= agar selalu fresh tanpa memicu error CORS preflight
+            const timestamp = Date.now();
             const headers = {
                 'Content-Type': 'application/json',
-                'Cache-Control': 'no-cache, no-store, must-revalidate',
-                Pragma: 'no-cache',
                 'ngrok-skip-browser-warning': 'true',
             };
 
             const [resAbsensi, resPengajuan] = await Promise.all([
-                fetch(`${API_BASE_URL}/api/absensi/`, { headers, cache: 'no-store' }),
-                fetch(`${API_BASE_URL}/api/pengajuan/`, { headers, cache: 'no-store' }),
+                fetch(`${API_BASE_URL}/api/absensi/?_t=${timestamp}`, { headers }),
+                fetch(`${API_BASE_URL}/api/pengajuan/?_t=${timestamp}`, { headers }),
             ]);
 
             const todayIso = getLocalIsoDate(new Date());
 
             // 1. Cek apakah ada pengajuan Cuti / Izin / Sakit yang Disetujui pada tanggal hari ini
             if (resPengajuan.ok) {
-                const allPengajuan = await resPengajuan.json();
-                const listPengajuan = Array.isArray(allPengajuan) ? allPengajuan : [];
+                const rawPengajuan = await resPengajuan.json();
+                const listPengajuan = Array.isArray(rawPengajuan)
+                    ? rawPengajuan
+                    : Array.isArray(rawPengajuan?.results)
+                    ? rawPengajuan.results
+                    : [];
 
-                const aktifHariIni = listPengajuan.find(
-                    (item: any) =>
-                        String(item.karyawan) === String(karyawanId) &&
-                        String(item.status || '').trim().toLowerCase() === 'disetujui' &&
-                        String(item.tanggal_mulai) <= todayIso &&
-                        String(item.tanggal_selesai) >= todayIso
-                );
+                const aktifHariIni = listPengajuan.find((item: any) => {
+                    const isSameUser =
+                        extractId(item.karyawan) === String(karyawanId) ||
+                        (item.karyawan_id && String(item.karyawan_id) === String(karyawanId)) ||
+                        (nikStored &&
+                            item.nik_karyawan &&
+                            String(item.nik_karyawan) === String(nikStored));
+
+                    const statusNorm = String(item.status || '').trim().toLowerCase();
+                    const isApproved = statusNorm === 'disetujui' || statusNorm === 'diterima';
+
+                    const mulai = String(item.tanggal_mulai || '').slice(0, 10);
+                    const selesai = String(item.tanggal_selesai || '').slice(0, 10);
+                    const isWithinDate = Boolean(mulai && selesai && mulai <= todayIso && selesai >= todayIso);
+
+                    return isSameUser && isApproved && isWithinDate;
+                });
 
                 if (aktifHariIni) {
                     setPengajuanAktif(aktifHariIni);
@@ -87,10 +109,9 @@ export default function HomeScreen({ navigation }: any) {
                 const cachedPengajuan = await AsyncStorage.getItem('pengajuanAktifHariIni');
                 if (cachedPengajuan) {
                     const parsed = JSON.parse(cachedPengajuan);
-                    if (
-                        String(parsed.tanggal_mulai) <= todayIso &&
-                        String(parsed.tanggal_selesai) >= todayIso
-                    ) {
+                    const mulai = String(parsed.tanggal_mulai || '').slice(0, 10);
+                    const selesai = String(parsed.tanggal_selesai || '').slice(0, 10);
+                    if (mulai <= todayIso && selesai >= todayIso) {
                         setPengajuanAktif(parsed);
                     } else {
                         setPengajuanAktif(null);
@@ -100,13 +121,17 @@ export default function HomeScreen({ navigation }: any) {
 
             // 2. Sinkronkan status Check-In & Check-Out hari ini
             if (resAbsensi.ok) {
-                const allAbsensi = await resAbsensi.json();
-                const list = Array.isArray(allAbsensi) ? allAbsensi : [];
+                const rawAbsensi = await resAbsensi.json();
+                const list = Array.isArray(rawAbsensi)
+                    ? rawAbsensi
+                    : Array.isArray(rawAbsensi?.results)
+                    ? rawAbsensi.results
+                    : [];
 
                 const absenHariIni = list.find(
                     (item: any) =>
-                        String(item.karyawan) === String(karyawanId) &&
-                        String(item.tanggal) === todayIso
+                        extractId(item.karyawan) === String(karyawanId) &&
+                        String(item.tanggal || '').slice(0, 10) === todayIso
                 );
 
                 if (absenHariIni) {
@@ -132,6 +157,16 @@ export default function HomeScreen({ navigation }: any) {
             }
         } catch (error) {
             console.error('Gagal memuat data:', error);
+            const todayIso = getLocalIsoDate(new Date());
+            const cachedPengajuan = await AsyncStorage.getItem('pengajuanAktifHariIni');
+            if (cachedPengajuan) {
+                const parsed = JSON.parse(cachedPengajuan);
+                const mulai = String(parsed.tanggal_mulai || '').slice(0, 10);
+                const selesai = String(parsed.tanggal_selesai || '').slice(0, 10);
+                if (mulai <= todayIso && selesai >= todayIso) {
+                    setPengajuanAktif(parsed);
+                }
+            }
             const checkInStatus = await AsyncStorage.getItem('hasCheckedIn');
             const checkOutStatus = await AsyncStorage.getItem('hasCheckedOut');
             setHasCheckedIn(checkInStatus === 'true');
@@ -146,11 +181,11 @@ export default function HomeScreen({ navigation }: any) {
         }, [loadData])
     );
 
-    // Auto-Sync Latar Belakang tiap 5 detik + saat pindah tab browser / buka aplikasi dari background
+    // Silent Auto-Sync Real-Time tiap 3 detik + saat pindah tab browser / buka aplikasi
     useEffect(() => {
         const autoSyncInterval = setInterval(() => {
             loadData();
-        }, 5000);
+        }, 3000);
 
         const appStateSub = AppState.addEventListener('change', (nextState) => {
             if (nextState === 'active') {

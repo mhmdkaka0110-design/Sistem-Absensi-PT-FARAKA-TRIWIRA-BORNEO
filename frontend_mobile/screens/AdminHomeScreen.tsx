@@ -25,7 +25,6 @@ const API_BASE_URL = "https://kakajong.pythonanywhere.com";
 
 type AdminTab = "dashboard" | "persetujuan" | "karyawan" | "informasi" | "csv";
 
-// Helper format tanggal lokal YYYY-MM-DD (akurat jam 00:00 WITA/WIB/WIT, bukan UTC)
 const getLocalIsoDate = (date: Date) => {
   const y = date.getFullYear();
   const m = String(date.getMonth() + 1).padStart(2, "0");
@@ -60,18 +59,17 @@ export default function AdminHomeScreen({ navigation }: any) {
       const namaStored = await AsyncStorage.getItem("namaKaryawan");
       if (namaStored) setNamaAdmin(namaStored);
 
+      const timestamp = Date.now();
       const headers = {
         "Content-Type": "application/json",
-        "Cache-Control": "no-cache, no-store, must-revalidate",
-        Pragma: "no-cache",
         "ngrok-skip-browser-warning": "true",
       };
 
       const [resKaryawan, resAbsensi, resPengajuan, resInformasi] = await Promise.all([
-        fetch(`${API_BASE_URL}/api/karyawan/`, { headers, cache: "no-store" }),
-        fetch(`${API_BASE_URL}/api/absensi/`, { headers, cache: "no-store" }),
-        fetch(`${API_BASE_URL}/api/pengajuan/`, { headers, cache: "no-store" }),
-        fetch(`${API_BASE_URL}/api/informasi/`, { headers, cache: "no-store" }),
+        fetch(`${API_BASE_URL}/api/karyawan/?_t=${timestamp}`, { headers }),
+        fetch(`${API_BASE_URL}/api/absensi/?_t=${timestamp}`, { headers }),
+        fetch(`${API_BASE_URL}/api/pengajuan/?_t=${timestamp}`, { headers }),
+        fetch(`${API_BASE_URL}/api/informasi/?_t=${timestamp}`, { headers }),
       ]);
 
       if (resKaryawan.ok) {
@@ -113,13 +111,13 @@ export default function AdminHomeScreen({ navigation }: any) {
     return () => clearInterval(timer);
   }, [fetchAllAdminData]);
 
-  // Load awal + Auto-Sync Latar Belakang tiap 5 detik + saat pindah tab browser / buka aplikasi
+  // Load awal + Silent Auto-Sync Real-Time tiap 3 detik + saat pindah tab browser / buka aplikasi
   useEffect(() => {
     fetchAllAdminData();
 
     const autoSyncInterval = setInterval(() => {
       fetchAllAdminData();
-    }, 5000);
+    }, 3000);
 
     const appStateSub = AppState.addEventListener("change", (nextState) => {
       if (nextState === "active") {

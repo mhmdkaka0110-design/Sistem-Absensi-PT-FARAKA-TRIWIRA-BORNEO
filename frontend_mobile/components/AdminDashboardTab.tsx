@@ -91,8 +91,19 @@ export default function AdminDashboardTab({
     const adminSudahCheckIn = !!absenAdminHariIni;
     const adminSudahCheckOut = !!(absenAdminHariIni && absenAdminHariIni.jam_pulang);
 
-    const canAdminCheckIn = !adminSudahCheckIn;
-    const canAdminCheckOut = adminSudahCheckIn && !adminSudahCheckOut;
+    // Cek apakah Admin sedang dalam masa Cuti / Izin / Sakit yang Disetujui hari ini
+    const adminPengajuanAktif = pengajuanList.find((p) => {
+        const isSameAdmin = String(p.karyawan) === String(adminId);
+        const statusNorm = String(p.status || '').trim().toLowerCase();
+        const isApproved = statusNorm === 'disetujui' || statusNorm === 'diterima';
+        const mulai = String(p.tanggal_mulai || '').slice(0, 10);
+        const selesai = String(p.tanggal_selesai || '').slice(0, 10);
+        return isSameAdmin && isApproved && mulai <= todayIso && selesai >= todayIso;
+    });
+    const isAdminSedangCutiIzinSakit = Boolean(adminPengajuanAktif);
+
+    const canAdminCheckIn = !adminSudahCheckIn && !isAdminSedangCutiIzinSakit;
+    const canAdminCheckOut = adminSudahCheckIn && !adminSudahCheckOut && !isAdminSedangCutiIzinSakit;
 
     const formatJam = (date: Date) => {
         const h = String(date.getHours()).padStart(2, '0');
@@ -447,13 +458,46 @@ export default function AdminDashboardTab({
                 <View style={styles.adminBadge}>
                     <Ionicons name="shield-checkmark" size={16} color="#ea580c" />
                     <Text style={styles.adminBadgeText}>
-                        {adminSudahCheckOut
+                        {isAdminSedangCutiIzinSakit
+                            ? `Admin Sedang ${adminPengajuanAktif.jenis_pengajuan} (Disetujui)`
+                            : adminSudahCheckOut
                             ? 'Admin Sudah Selesai Absen Hari Ini'
                             : adminSudahCheckIn
                             ? 'Admin Sudah Check-In Hari Ini'
                             : 'Panel Kendali Administrator'}
                     </Text>
                 </View>
+
+                {isAdminSedangCutiIzinSakit && (
+                    <View
+                        style={{
+                            backgroundColor: '#fffbeb',
+                            borderWidth: 1,
+                            borderColor: '#fde68a',
+                            borderRadius: 10,
+                            paddingVertical: 10,
+                            paddingHorizontal: 12,
+                            marginBottom: 14,
+                            width: '100%',
+                        }}
+                    >
+                        <Text
+                            style={{
+                                color: '#92400e',
+                                fontSize: 12.5,
+                                textAlign: 'center',
+                                lineHeight: 18,
+                            }}
+                        >
+                            Anda sedang dalam masa{' '}
+                            <Text style={{ fontWeight: '700' }}>
+                                {adminPengajuanAktif.jenis_pengajuan}
+                            </Text>{' '}
+                            ({adminPengajuanAktif.tanggal_mulai} s/d {adminPengajuanAktif.tanggal_selesai})
+                            yang telah disetujui. Tombol Check-In dan Check-Out Admin dikunci.
+                        </Text>
+                    </View>
+                )}
 
                 <View style={styles.presensiRow}>
                     <TouchableOpacity
